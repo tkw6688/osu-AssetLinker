@@ -7,7 +7,11 @@ public sealed class FileJobResult
     public long Copied { get; set; }
     public long Relinked { get; set; }
     public long ContentDiffered { get; set; }
+    public long ReplacedWithBackup { get; set; }
     public long Failed { get; set; }
+
+    /// <summary>已备份并替换的 stable 文件路径（用于输出具体文件名）。</summary>
+    public List<string> ReplacedWithBackupFiles { get; } = [];
 }
 
 /// <summary>
@@ -24,7 +28,8 @@ public static class FileJobExecutor
         IEnumerable<FileJob> jobs,
         FileJobMode mode,
         bool dryRun = false,
-        bool canHardLink = true)
+        bool canHardLink = true,
+        DiffBackup? backup = null)
     {
         bool relink = mode == FileJobMode.Relink;
         var result = new FileJobResult();
@@ -47,14 +52,14 @@ public static class FileJobExecutor
             {
                 if (dryRun)
                 {
-                    Predict(job, relink, canHardLink, result);
+                    Predict(job, relink, canHardLink, backup, result);
                     continue;
                 }
 
                 if (!relink)
                     Directory.CreateDirectory(Path.GetDirectoryName(job.DestPath)!);
 
-                switch (FileSync.LinkOne(job.SourcePath, job.DestPath, relink))
+                switch (FileSync.LinkOne(job.SourcePath, job.DestPath, relink, backup))
                 {
                     case FileSync.Outcome.Linked:
                         result.Linked++;
@@ -67,6 +72,10 @@ public static class FileJobExecutor
                         break;
                     case FileSync.Outcome.ContentDiffers:
                         result.ContentDiffered++;
+                        break;
+                    case FileSync.Outcome.ReplacedWithBackup:
+                        result.ReplacedWithBackup++;
+                        result.ReplacedWithBackupFiles.Add(job.DestPath);
                         break;
                 }
             }
@@ -83,7 +92,7 @@ public static class FileJobExecutor
     /// 预览单个文件的结果：只做只读判断（存在性、链接数、内容比对）。
     /// 假定硬链接可用时按 Linked 计，否则按 Copied 计。
     /// </summary>
-    private static void Predict(FileJob job, bool relink, bool canHardLink, FileJobResult result)
+    private static void Predict(FileJob job, bool relink, bool canHardLink, DiffBackup? backup, FileJobResult result)
     {
         if (relink)
         {
@@ -93,8 +102,13 @@ public static class FileJobExecutor
 
             if (FileSync.ContentEquals(job.SourcePath, job.DestPath))
                 result.Relinked++;
-            else
+            else if (backup is null)
                 result.ContentDiffered++;
+            else
+            {
+                result.ReplacedWithBackup++;
+                result.ReplacedWithBackupFiles.Add(job.DestPath);
+            }
 
             return;
         }

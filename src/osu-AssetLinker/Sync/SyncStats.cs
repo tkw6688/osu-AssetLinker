@@ -26,10 +26,18 @@ public sealed class SyncStats
     public long FilesFailed { get; set; }
 
     /// <summary>
-    /// --relink 时因两边内容不同而被跳过的文件数。
-    /// stable 里那份可能是用户改过的，覆盖会丢数据，所以只报告不替换。
+    /// --relink 时因两边内容不同、且未启用备份而被跳过的文件数。
     /// </summary>
     public long FilesContentDiffer { get; set; }
+
+    /// <summary>--relink 时先备份 stable 原文件、再以 lazer 版本替换的文件数。</summary>
+    public long FilesReplacedWithBackup { get; set; }
+
+    /// <summary>已备份并替换的文件展示路径（相对 stable 根目录）。</summary>
+    public List<string> ReplacedFileDisplays { get; } = [];
+
+    /// <summary>本次运行使用的备份目录（同一任务中铺面/皮肤共用）。</summary>
+    public string? BackupDirectory { get; set; }
 
     public bool HasFailures => Failed > 0;
 
@@ -40,6 +48,7 @@ public sealed class SyncStats
         FilesCopied += result.Copied;
         FilesRelinked += result.Relinked;
         FilesContentDiffer += result.ContentDiffered;
+        FilesReplacedWithBackup += result.ReplacedWithBackup;
         FilesFailed += result.Failed;
     }
 

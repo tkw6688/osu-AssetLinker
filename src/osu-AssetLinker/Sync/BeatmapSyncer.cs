@@ -9,6 +9,8 @@ public static class BeatmapSyncer
             ?? throw new InvalidOperationException("铺面同步需要 Songs 目录，但当前同步上下文未配置。");
 
         var stats = new SyncStats { Label = "铺面" };
+        var backup = new DiffBackup(ctx.StableRoot, ctx.SongsPath, ctx.SkinsPath, ctx.DryRun);
+        stats.BackupDirectory = backup.SessionDirectory;
         var sets = ctx.Realm.All<BeatmapSetInfo>().Where(s => !s.DeletePending).ToList();
         stats.Total = sets.Count;
 
@@ -39,16 +41,31 @@ public static class BeatmapSyncer
 
             if (alreadyExists)
             {
+                var (result, error) = Relink(ctx, set, destDir, backup, stats);
+                // 全是硬链接、无变化时静默跳过，避免每个铺面都刷一行
+                if (result.Relinked == 0 && result.ReplacedWithBackup == 0 && result.ContentDiffered == 0
+                    && result.Failed == 0 && error == null)
+                    continue;
+
                 Ui.Inline($"  [{index}/{stats.Total}] [relink] {Ui.Ellipsis(folderName, 55)}... ");
-                Relink(ctx, set, destDir, stats);
+                if (error != null)
+                    Ui.InlineError($"✗ {error}");
+                else
+                    PrintRelinkResult(result, ctx.DryRun);
+                Console.WriteLine();
+                foreach (string path in result.ReplacedWithBackupFiles)
+                {
+                    string display = backup.DisplayPath(path);
+                    stats.ReplacedFileDisplays.Add(display);
+                    Ui.Dim($"    · {display}");
+                }
             }
             else
             {
                 Ui.Inline($"  [{index}/{stats.Total}] {Ui.Ellipsis(folderName, 60)}... ");
                 Sync(ctx, set, destDir, stats);
+                Console.WriteLine();
             }
-
-            Console.WriteLine();
         }
 
         return stats;
@@ -97,7 +114,8 @@ public static class BeatmapSyncer
     /// --relink：把 stable 中已有的普通文件替换为硬链接。
     /// 路径映射与 <see cref="Sync"/> 完全一致，长文件名不会因为目标已存在而被改名跳过。
     /// </summary>
-    private static void Relink(SyncContext ctx, BeatmapSetInfo set, string destDir, SyncStats stats)
+    private static (FileJobResult Result, string? Error) Relink(
+        SyncContext ctx, BeatmapSetInfo set, string destDir, DiffBackup backup, SyncStats stats)
     {
         bool canLink = HardLink.LikelySameVolume(ctx.LazerFilesPath, destDir);
 
@@ -105,37 +123,58 @@ public static class BeatmapSyncer
         {
             var result = FileJobExecutor.Execute(
                 FileJobExecutor.FromFiles(set.Files, ctx.LazerFilesPath, destDir),
-                FileJobMode.Relink, ctx.DryRun, canLink);
+                FileJobMode.Relink, ctx.DryRun, canLink, backup);
             stats.Add(result);
 
-            if (result.Relinked > 0)
-            {
-                Ui.InlineAccent(ctx.DryRun
-                    ? $"✓ 将释放 {result.Relinked} 个文件"
-                    : $"✓ 释放 {result.Relinked} 个文件");
+            bool changed = result.Relinked > 0 || result.ReplacedWithBackup > 0;
+            if (changed)
                 stats.Relinked++;
-            }
             else
-            {
-                // 内容不同时下面会给出更具体的警告，这里不再误报「已是硬链接」
-                if (result.ContentDiffered == 0)
-                    Ui.InlineDim("已是硬链接，跳过");
                 stats.Skipped++;
-            }
-
-            if (result.ContentDiffered > 0)
-                Ui.InlineError($"  ⚠ {result.ContentDiffered} 个文件内容不同，未覆盖");
 
             if (result.Failed > 0)
-            {
                 stats.Failed++;
-                Ui.InlineError($"  ({result.Failed} 个文件失败)");
-            }
+
+            return (result, null);
         }
         catch (Exception ex)
         {
-            Ui.InlineError($"✗ {ex.Message}");
             stats.Failed++;
+            return (new FileJobResult(), ex.Message);
+        }
+    }
+
+    private static void PrintRelinkResult(FileJobResult result, bool dryRun)
+    {
+        bool printed = false;
+        if (result.Relinked > 0)
+        {
+            Ui.InlineAccent(dryRun
+                ? $"✓ 将释放 {result.Relinked} 个文件"
+                : $"✓ 释放 {result.Relinked} 个文件");
+            printed = true;
+        }
+
+        if (result.ReplacedWithBackup > 0)
+        {
+            if (printed) Ui.Inline("  ");
+            Ui.InlineAccent(dryRun
+                ? $"✓ 将备份并替换 {result.ReplacedWithBackup} 个文件"
+                : $"✓ 备份并替换 {result.ReplacedWithBackup} 个文件");
+            printed = true;
+        }
+
+        if (result.ContentDiffered > 0)
+        {
+            if (printed) Ui.Inline("  ");
+            Ui.InlineError($"⚠ {result.ContentDiffered} 个文件内容不同，未覆盖");
+            printed = true;
+        }
+
+        if (result.Failed > 0)
+        {
+            if (printed) Ui.Inline("  ");
+            Ui.InlineError($"({result.Failed} 个文件失败)");
         }
     }
 

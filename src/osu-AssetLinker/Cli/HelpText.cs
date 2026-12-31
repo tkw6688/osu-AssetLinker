@@ -20,7 +20,8 @@ public static class HelpText
         Console.WriteLine("  --all          同步以上全部");
         Console.WriteLine();
         Console.WriteLine("其他选项:");
-        Console.WriteLine("  --relink       将 stable 中已有的普通文件替换为硬链接，释放磁盘空间");
+        Console.WriteLine("  --relink       将 stable 中已有的普通文件替换为硬链接，释放磁盘空间；");
+        Console.WriteLine("                 内容不同时先备份 stable 原文件，再以 lazer 当前内容替换");
         Console.WriteLine("                 （要求目标目录与 lazer 在同一磁盘分区）");
         Console.WriteLine("  --dry-run      只预览将要执行的操作，不写入任何文件");
         Console.WriteLine("  --version, -v  显示版本信息");
@@ -31,7 +32,7 @@ public static class HelpText
         Console.WriteLine("      自动检测路径，只同步铺面");
         Console.WriteLine();
         Console.WriteLine("  osu-AssetLinker --all --relink");
-        Console.WriteLine("      同步全部内容，并把已有的普通文件替换为硬链接");
+        Console.WriteLine("      同步全部内容，并把已有的普通文件替换为硬链接（内容不同时先备份再以 lazer 为准）");
         Console.WriteLine();
         Console.WriteLine("  osu-AssetLinker --all --dry-run");
         Console.WriteLine("      预览全部同步结果，不写入任何文件");
@@ -44,6 +45,7 @@ public static class HelpText
         Console.WriteLine("  · 同一分区时使用硬链接，文件不会被复制，磁盘占用为零");
         Console.WriteLine("  · 不同分区时回退为复制，占用额外磁盘空间");
         Console.WriteLine("  · 运行前请关闭 osu! lazer（Realm 数据库需要独占访问）");
+        Console.WriteLine("  · --relink 覆盖内容不同的文件前，原文件会备份到 <stable-root>\\_AssetLinkerBackup\\<时间戳>");
         Console.WriteLine("  · 同步完成后在 stable 中按 F5 刷新铺面列表");
     }
 }

@@ -41,7 +41,7 @@ public class FileJobExecutorTests
     }
 
     [Fact]
-    public void Relink_ContentDiffers_DoesNotOverwrite()
+    public void Relink_ContentDiffers_WithoutBackup_DoesNotOverwrite()
     {
         using var temp = new TempDirectory();
         string source = temp.WriteFile("src/a.png", "hello");
@@ -51,6 +51,22 @@ public class FileJobExecutorTests
 
         Assert.Equal(1, result.ContentDiffered);
         Assert.Equal("edited", File.ReadAllText(dest));
+    }
+
+    [Fact]
+    public void Relink_ContentDiffers_WithBackup_ReplacesAndBacksUp()
+    {
+        using var temp = new TempDirectory();
+        string source = temp.WriteFile("src/a.png", "hello");
+        string dest = temp.WriteFile("stable/Songs/123/a.png", "edited");
+        var backup = new DiffBackup(temp.Combine("stable"), temp.Combine("stable", "Songs"), temp.Combine("stable", "Skins"), dryRun: false);
+
+        var result = FileJobExecutor.Execute([new FileJob(source, dest)], FileJobMode.Relink, backup: backup);
+
+        Assert.Equal(1, result.ReplacedWithBackup);
+        Assert.Equal([dest], result.ReplacedWithBackupFiles);
+        Assert.Equal("hello", File.ReadAllText(dest));
+        Assert.Equal("edited", File.ReadAllText(backup.ResolveBackupPath(dest)));
     }
 
     [Fact]
@@ -123,7 +139,7 @@ public class FileJobExecutorTests
     }
 
     [Fact]
-    public void DryRun_Relink_ContentDiffers_ReportsWithoutWriting()
+    public void DryRun_Relink_ContentDiffers_WithoutBackup_ReportsWithoutWriting()
     {
         using var temp = new TempDirectory();
         string source = temp.WriteFile("src/a.png", "hello");
@@ -133,6 +149,22 @@ public class FileJobExecutorTests
 
         Assert.Equal(1, result.ContentDiffered);
         Assert.Equal("edited", File.ReadAllText(dest));
+    }
+
+    [Fact]
+    public void DryRun_Relink_ContentDiffers_WithBackup_ReportsWithoutWriting()
+    {
+        using var temp = new TempDirectory();
+        string source = temp.WriteFile("src/a.png", "hello");
+        string dest = temp.WriteFile("stable/Songs/123/a.png", "edited");
+        var backup = new DiffBackup(temp.Combine("stable"), temp.Combine("stable", "Songs"), temp.Combine("stable", "Skins"), dryRun: true);
+
+        var result = FileJobExecutor.Execute([new FileJob(source, dest)], FileJobMode.Relink, dryRun: true, backup: backup);
+
+        Assert.Equal(1, result.ReplacedWithBackup);
+        Assert.Equal("edited", File.ReadAllText(dest));
+        Assert.False(File.Exists(backup.ResolveBackupPath(dest)));
+        Assert.False(Directory.Exists(backup.SessionDirectory));
     }
 
     [Fact]

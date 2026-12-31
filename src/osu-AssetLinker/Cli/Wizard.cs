@@ -70,7 +70,8 @@ public static class Wizard
         // --- relink ---
         Console.WriteLine();
         Ui.Dim("  --relink 会把 stable 里已有的【普通文件】替换为硬链接，释放重复占用的磁盘空间。");
-        Ui.Dim("  替换前会逐字节比对（文件长度 + SHA-256），内容不同的文件不会被覆盖。");
+        Ui.Dim("  内容不同时（例如 lazer 里改过文件），会先把 stable 原文件备份到");
+        Ui.Dim($"  <stable-root>\\{DiffBackup.FolderName}\\<时间戳>，再以 lazer 当前内容替换。");
         bool relink = ConsoleSession.Ask("是否启用 --relink？", false);
 
         // --- 预览 ---
@@ -91,7 +92,7 @@ public static class Wizard
             string note = Directory.Exists(stable.SkinsPath) ? string.Empty : "（不存在，正式同步时创建）";
             Console.WriteLine($"    皮肤目标       : {stable.SkinsPath}{note}");
         }
-        Console.WriteLine($"    relink 模式    : {(relink ? "开（普通文件会替换为硬链接）" : "关")}");
+        Console.WriteLine($"    relink 模式    : {(relink ? "开（普通文件替换为硬链接；内容不同时先备份再以 lazer 为准）" : "关")}");
         Console.WriteLine($"    执行方式       : {(previewFirst ? "先预览，确认后执行" : "直接执行")}");
         Ui.Separator();
 

@@ -43,7 +43,7 @@ public class FileSyncTests
     }
 
     [Fact]
-    public void LinkOne_ContentDiffers_PreservesDestination()
+    public void LinkOne_ContentDiffers_WithoutBackup_PreservesDestination()
     {
         using var temp = new TempDirectory();
         string source = temp.WriteFile("src/a.png", "hello");
@@ -53,6 +53,26 @@ public class FileSyncTests
 
         Assert.Equal(FileSync.Outcome.ContentDiffers, outcome);
         Assert.Equal("edited", File.ReadAllText(dest));
+    }
+
+    [Fact]
+    public void LinkOne_ContentDiffers_WithBackup_ReplacesAndPreservesOriginal()
+    {
+        using var temp = new TempDirectory();
+        string source = temp.WriteFile("src/a.png", "hello");
+        string dest = temp.WriteFile("stable/Songs/123/a.png", "edited");
+        var backup = new DiffBackup(temp.Root, temp.Combine("stable", "Songs"), temp.Combine("stable", "Skins"), dryRun: false);
+
+        var outcome = FileSync.LinkOne(source, dest, relink: true, backup);
+
+        Assert.Equal(FileSync.Outcome.ReplacedWithBackup, outcome);
+        Assert.Equal("hello", File.ReadAllText(dest));
+        if (OperatingSystem.IsWindows())
+            Assert.True(HardLink.GetLinkCount(dest) > 1);
+
+        string backupPath = backup.ResolveBackupPath(dest);
+        Assert.True(File.Exists(backupPath));
+        Assert.Equal("edited", File.ReadAllText(backupPath));
     }
 
     [Fact]

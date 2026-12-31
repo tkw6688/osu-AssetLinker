@@ -14,6 +14,8 @@ public static class SkinSyncer
     public static SyncStats Run(SyncContext ctx)
     {
         var stats = new SyncStats { Label = "皮肤" };
+        var backup = new DiffBackup(ctx.StableRoot, ctx.SongsPath, ctx.SkinsPath, ctx.DryRun);
+        stats.BackupDirectory = backup.SessionDirectory;
 
         // Realm 的 LINQ 不支持 Files.Count，先取回内存再过滤
         var skins = ctx.Realm.All<SkinInfo>().ToList()
@@ -60,57 +62,103 @@ public static class SkinSyncer
                 ? $"  [{index}/{stats.Total}] [relink] {Ui.Ellipsis(folderName, 50)}... "
                 : $"  [{index}/{stats.Total}] {Ui.Ellipsis(folderName, 55)}... ";
 
-            Ui.Inline(prefix);
+            FileJobResult? result = null;
+            string? error = null;
 
             try
             {
-                var result = FileJobExecutor.Execute(
+                result = FileJobExecutor.Execute(
                     FileJobExecutor.FromFiles(skin.Files, ctx.LazerFilesPath, destDir),
                     alreadyExists ? FileJobMode.Relink : FileJobMode.Sync,
-                    ctx.DryRun, canLink);
+                    ctx.DryRun, canLink, alreadyExists ? backup : null);
                 stats.Add(result);
 
                 if (alreadyExists)
                 {
+                    bool changed = result.Relinked > 0 || result.ReplacedWithBackup > 0;
+                    if (changed)
+                        stats.Relinked++;
+                    else
+                        stats.Skipped++;
+                }
+                else
+                {
+                    stats.Added++;
+                }
+
+                if (result.Failed > 0)
+                    stats.Failed++;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                stats.Failed++;
+            }
+
+            // 无变化（全是硬链接）时静默跳过，只输出有实际改动或异常的条目
+            bool notable = result == null || !alreadyExists || result.Relinked > 0 || result.ReplacedWithBackup > 0
+                           || result.ContentDiffered > 0 || result.Failed > 0;
+            if (!notable)
+                continue;
+
+            Ui.Inline(prefix);
+            if (error != null)
+            {
+                Ui.InlineError($"✗ {error}");
+            }
+            else if (result != null)
+            {
+                if (alreadyExists)
+                {
+                    bool printed = false;
                     if (result.Relinked > 0)
                     {
                         Ui.InlineAccent(ctx.DryRun
                             ? $"✓ 将释放 {result.Relinked} 个文件"
                             : $"✓ 释放 {result.Relinked} 个文件");
-                        stats.Relinked++;
+                        printed = true;
                     }
-                    else
+
+                    if (result.ReplacedWithBackup > 0)
                     {
-                        // 内容不同时下面会给出更具体的警告，这里不再误报「已是硬链接」
-                        if (result.ContentDiffered == 0)
-                            Ui.InlineDim("已是硬链接，跳过");
-                        stats.Skipped++;
+                        if (printed) Ui.Inline("  ");
+                        Ui.InlineAccent(ctx.DryRun
+                            ? $"✓ 将备份并替换 {result.ReplacedWithBackup} 个文件"
+                            : $"✓ 备份并替换 {result.ReplacedWithBackup} 个文件");
+                        printed = true;
                     }
 
                     if (result.ContentDiffered > 0)
-                        Ui.InlineError($"  ⚠ {result.ContentDiffered} 个文件内容不同，未覆盖");
+                    {
+                        if (printed) Ui.Inline("  ");
+                        Ui.InlineError($"⚠ {result.ContentDiffered} 个文件内容不同，未覆盖");
+                        printed = true;
+                    }
                 }
                 else
                 {
                     Ui.InlineOk(ctx.DryRun
                         ? $"✓ 将同步 {result.Linked + result.Copied + result.Failed} 个文件"
                         : $"✓ {result.Linked + result.Copied + result.Failed} 个文件");
-                    stats.Added++;
                 }
 
                 if (result.Failed > 0)
                 {
-                    stats.Failed++;
-                    Ui.InlineError($"  ({result.Failed} 个文件失败)");
+                    if (alreadyExists || result.Linked + result.Copied + result.ReplacedWithBackup > 0)
+                        Ui.Inline("  ");
+                    Ui.InlineError($"({result.Failed} 个文件失败)");
                 }
-
-                Console.WriteLine();
             }
-            catch (Exception ex)
+
+            Console.WriteLine();
+            if (result != null)
             {
-                Ui.InlineError($"✗ {ex.Message}");
-                Console.WriteLine();
-                stats.Failed++;
+                foreach (string path in result.ReplacedWithBackupFiles)
+                {
+                    string display = backup.DisplayPath(path);
+                    stats.ReplacedFileDisplays.Add(display);
+                    Ui.Dim($"    · {display}");
+                }
             }
         }
 

@@ -19,15 +19,20 @@ public static class FileSync
         /// <summary>--relink：把普通文件替换成了硬链接。</summary>
         Relinked,
 
-        /// <summary>--relink：两边内容不同，为避免覆盖已跳过。</summary>
+        /// <summary>--relink：两边内容不同，且未提供备份，为避免覆盖已跳过。</summary>
         ContentDiffers,
+
+        /// <summary>--relink：两边内容不同，已先备份 stable 原文件，再以 lazer 内容替换。</summary>
+        ReplacedWithBackup,
     }
 
     /// <summary>
     /// 建立 <paramref name="dest"/> → <paramref name="src"/> 的硬链接。
     /// 已存在时默认跳过；<paramref name="relink"/> 为 true 时把普通文件替换为硬链接。
+    /// 内容不同且提供了 <paramref name="backup"/> 时，先备份 stable 原文件，再以 lazer 为准替换
+    /// （lazer 编辑文件会生成新的哈希文件，stable 的硬链接会留在旧内容上）。
     /// </summary>
-    public static Outcome LinkOne(string src, string dest, bool relink)
+    public static Outcome LinkOne(string src, string dest, bool relink, DiffBackup? backup = null)
     {
         if (!File.Exists(dest))
             return HardLink.TryCreate(dest, src) ? Outcome.Linked : Copy(src, dest);
@@ -39,10 +44,17 @@ public static class FileSync
         if (HardLink.GetLinkCount(dest) > 1)
             return Outcome.Skipped;
 
-        // 内容不同时绝不覆盖：stable 里那份可能是用户改过的（例如手改的 skin.ini），
-        // 覆盖会造成数据丢失，这里只报告不动手。
         if (!ContentEquals(src, dest))
-            return Outcome.ContentDiffers;
+        {
+            // 没有备份策略时保持原样，避免直接覆盖用户可能改过的文件
+            if (backup is null)
+                return Outcome.ContentDiffers;
+
+            // 备份失败会抛异常，绝不覆盖目标文件
+            backup.Backup(dest);
+            ReplaceWithLink(src, dest);
+            return Outcome.ReplacedWithBackup;
+        }
 
         // 替换：先建临时链接，再原子地覆盖目标。中途失败时目标文件仍然存在。
         return ReplaceWithLink(src, dest);
@@ -112,6 +124,9 @@ public static class FileSync
                 break;
             case Outcome.ContentDiffers:
                 stats.FilesContentDiffer++;
+                break;
+            case Outcome.ReplacedWithBackup:
+                stats.FilesReplacedWithBackup++;
                 break;
         }
     }

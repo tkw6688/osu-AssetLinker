@@ -50,6 +50,7 @@ Sync/DestPathResolver.cs     目标路径分配（长路径冲突避让）
 Sync/BeatmapFolderNaming.cs  铺面文件夹命名
 Linking/HardLink.cs          硬链接原生 API、卷判断
 Linking/FileSync.cs          单个文件的链接/复制/重链接策略（含内容校验）
+Linking/DiffBackup.cs        relink 覆盖内容不同的文件前，备份 stable 原文件
 Linking/PathSanitizer.cs     文件名/路径分量清洗
 Linking/PathLength.cs        MAX_PATH 截断
 ConsoleUi/Ui.cs              控制台输出
@@ -67,7 +68,7 @@ ConsoleUi/Ui.cs              控制台输出
 
 **皮肤文件夹名的匹配**：lazer 从 stable 导入皮肤时会给皮肤改名，在末尾追加 `[原文件夹名]`（见 `SkinImporter.checkSkinIniMetadata`）。所以本工具除了 `{名称} ({作者})` 和 `{名称}`，还会拿这段后缀去匹配 stable 里已有的文件夹，避免同一份皮肤被重复导入。
 
-**relink 的内容校验**：替换前先比较文件长度，再比较 SHA-256。内容不同时不覆盖，因为 stable 里那份可能是用户手动修改过的（例如 `skin.ini`）。替换采用「先建临时链接，再覆盖目标」的方式，失败时不会留下空洞。
+**relink 的内容校验与冲突处理**：替换前先比较文件长度，再比较 SHA-256。内容不同时（典型原因是 lazer 里编辑过文件：内容寻址存储生成新哈希文件，而 stable 的硬链接仍指向旧内容），先把 stable 原文件按相对路径备份到 `<stable-root>\_AssetLinkerBackup\<时间戳>\`，再以 lazer 当前内容替换并建立硬链接；备份失败则绝不覆盖。替换采用「先建临时链接，再覆盖目标」的方式，失败时不会留下空洞。
 
 **长路径**：Windows `MAX_PATH` 为 260 字符。目标路径超长时会截断文件名并保留扩展名；同一批次内的路径分配只依赖已分配集合，保证新建和 relink 使用一致的映射。
 
